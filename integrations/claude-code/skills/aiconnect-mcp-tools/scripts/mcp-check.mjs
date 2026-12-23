@@ -6,10 +6,12 @@
 //
 // calls.json lists realistic calls: [{ "tool": "search_events", "args": { "city": "Lyon" }, "expect": "results" }],
 // with "expect" one of results, empty or error. Without it, each tool is called once with the smallest
-// valid arguments. The exit code is 0 when every rule holds and every call answers as expected.
+// arguments its schema allows (smallestArguments.mjs). The exit code is 0 when every rule holds and every
+// call answers as expected.
 
 import { readFile } from 'node:fs/promises';
 import { createMcpClient } from './mcpClient.mjs';
+import { NoSampleError, smallestArguments } from './smallestArguments.mjs';
 
 const TOOL_NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/;
 const URL_LIKE = /(?:url|uri|link|href|endpoint|webhook|callback)s?$/i;
@@ -54,25 +56,23 @@ function reviewTool(tool) {
   return [...findings, ...propertyFindings(tool)];
 }
 
-// The smallest valid arguments: every required field with its first allowed value or a plain sample.
-function smallestArguments(tool) {
-  const schema = tool.inputSchema ?? {};
-  const args = {};
-  for (const key of schema.required ?? []) {
-    const property = schema.properties?.[key] ?? {};
-    if (property.enum?.length) {
-      args[key] = property.enum[0];
-    } else if (property.type === 'integer' || property.type === 'number') {
-      args[key] = property.minimum ?? 1;
-    } else if (property.type === 'boolean') {
-      args[key] = false;
-    } else if (property.type === 'array') {
-      args[key] = [];
-    } else {
-      args[key] = 'test';
+// One call of each tool with the smallest arguments its schema allows. A tool with a required field no value can be
+// made for gets no call, and the check fails with the field's name, since a refused call says nothing about the tool.
+function generatedCalls(tools) {
+  const calls = [];
+  const findings = [];
+  for (const tool of tools) {
+    try {
+      calls.push({ tool: tool.name, args: smallestArguments(tool) });
+    } catch (error) {
+      if (!(error instanceof NoSampleError)) {
+        throw error;
+      }
+      findings.push(`${tool.name} was not called: ${error.message}. Give the field an example in its schema, or name `
+        + 'the calls with --calls');
     }
   }
-  return args;
+  return { calls, findings };
 }
 
 function outcomeOf(answer) {
@@ -126,11 +126,11 @@ async function main() {
     throw new Error(`The server at ${options.url} did not initialize or lists no tool.`);
   }
   console.log(`${tools.length} tools: ${tools.map((tool) => tool.name).join(', ')}\n`);
-  const findings = tools.flatMap(reviewTool);
+  const { calls, findings: uncalled } = options.calls
+    ? { calls: JSON.parse(await readFile(options.calls, 'utf8')), findings: [] }
+    : generatedCalls(tools);
+  const findings = [...tools.flatMap(reviewTool), ...uncalled];
   findings.forEach((finding) => console.log(`FAIL  ${finding}`));
-  const calls = options.calls
-    ? JSON.parse(await readFile(options.calls, 'utf8'))
-    : tools.map((tool) => ({ tool: tool.name, args: smallestArguments(tool) }));
   const outcomes = [];
   for (const call of calls) {
     outcomes.push(await runCall(client, call));

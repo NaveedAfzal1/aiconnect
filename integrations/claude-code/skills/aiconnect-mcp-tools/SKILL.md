@@ -18,6 +18,7 @@ The full guide is on this site at `/docs/guides/mcp-tools` (Markdown at `/docs/g
 | --- | --- |
 | `scripts/openapi-inventory.mjs` | Lists every operation of an OpenAPI 3 file as a table: method, path, parameters, body, authentication, read or write |
 | `scripts/mcp-check.mjs` | Lists the server's tools, reviews them against the design rules below, calls them and reports each result |
+| `scripts/smallestArguments.mjs` | The arguments the check calls a tool with when no `calls.json` names any |
 | `scripts/mcpClient.mjs` | The small MCP client the check uses, with no dependency |
 
 ## 1. Inventory what the server can do
