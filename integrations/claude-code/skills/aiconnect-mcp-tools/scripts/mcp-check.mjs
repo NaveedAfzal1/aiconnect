@@ -5,8 +5,9 @@
 //   node mcp-check.mjs --url http://localhost:3000/api/mcp [--calls calls.json] [--header 'Name: value']
 //
 // calls.json lists realistic calls: [{ "tool": "search_events", "args": { "city": "Lyon" }, "expect": "results" }],
-// with "expect" one of results, empty or error. Without it, each tool is called once with the smallest
-// valid arguments. The exit code is 0 when every rule holds and every call answers as expected.
+// with "expect" one of results, empty or error. Without it, each tool is called once with sample
+// arguments, and a tool that answers them with an error reads as NOT TESTED. The exit code is 0 when every rule
+// holds and every call answers as expected.
 
 import { readFile } from 'node:fs/promises';
 import { longNumbers } from './longNumbers.mjs';
@@ -55,7 +56,7 @@ function reviewTool(tool) {
   return [...findings, ...propertyFindings(tool)];
 }
 
-// The smallest valid arguments: every required field with its first allowed value or a plain sample.
+// Sample arguments: every required field with its first allowed value or a plain sample.
 function smallestArguments(tool) {
   const schema = tool.inputSchema ?? {};
   const args = {};
@@ -93,10 +94,15 @@ async function runCall(client, call) {
   const outcome = outcomeOf(answer);
   const expected = call.expect ?? (outcome === 'failure' ? 'results' : outcome);
   const long = longNumbers(answer.text);
-  const ok = outcome === expected && answer.text.length <= MAX_RESULT_BYTES && !long.length;
+  const refused = call.sample && outcome === 'error';
+  const ok = !refused && outcome === expected && answer.text.length <= MAX_RESULT_BYTES && !long.length;
   const preview = (answer.text || JSON.stringify(answer.error)).replace(/\s+/g, ' ').slice(0, 160);
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${call.tool} ${JSON.stringify(call.args ?? {})}  ${outcome}, `
+  const problem = refused ? 'NOT TESTED' : 'FAIL';
+  console.log(`${ok ? 'PASS' : problem}  ${call.tool} ${JSON.stringify(call.args ?? {})}  ${outcome}, `
     + `${answer.text.length} bytes, ${Date.now() - started} ms\n      ${preview}`);
+  if (refused) {
+    console.log(`      ${call.tool} answered the sample arguments with an error: pass --calls with realistic ones`);
+  }
   if (long.length) {
     console.log(`      ${call.tool} returns ${long.join(', ')}, too long for JavaScript to hold exactly: use shorter ids`);
   }
@@ -135,7 +141,7 @@ async function main() {
   findings.forEach((finding) => console.log(`FAIL  ${finding}`));
   const calls = options.calls
     ? JSON.parse(await readFile(options.calls, 'utf8'))
-    : tools.map((tool) => ({ tool: tool.name, args: smallestArguments(tool) }));
+    : tools.map((tool) => ({ tool: tool.name, args: smallestArguments(tool), sample: true }));
   const outcomes = [];
   for (const call of calls) {
     outcomes.push(await runCall(client, call));
